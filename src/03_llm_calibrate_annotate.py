@@ -434,7 +434,7 @@ def run_annotate(args: argparse.Namespace) -> None:
 
     # Final deduplication if entity normalization collapsed two rows
     before_dedup = len(out_df)
-    out_df = out_df.drop_duplicates(subset=["text"], keep="first").reset_index(drop=True)
+    out_df = out_df.drop_duplicates(subset=["comment_id"], keep="first").reset_index(drop=True)
     out_df.to_csv(args.output, index=False, encoding="utf-8-sig")
 
     print(
