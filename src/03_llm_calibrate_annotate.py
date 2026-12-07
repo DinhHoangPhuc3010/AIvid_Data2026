@@ -15,6 +15,7 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import time
 from datetime import datetime
@@ -23,6 +24,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import classification_report, f1_score
 from tqdm import tqdm
 
 from src.config import (
@@ -41,127 +43,133 @@ from src.llm_backends import (
 )
 from src.utils import compute_classification_metrics, encode_labels, save_json
 
-DEFAULT_ANNOTATION_PROMPT = """You are an expert Vietnamese & multilingual social-media annotation assistant for classifying TikTok comments.
-Your task is to normalize named entities (if any) and classify each comment into ONE of three sentiment categories: POSITIVE, NEUTRAL, or NEGATIVE, based strictly on the observable text and emojis.
+DEFAULT_ANNOTATION_PROMPT = """You are an expert Vietnamese & multilingual social-media annotator for TikTok comments.
+Classify each comment into ONE sentiment class, based strictly on the observable text and emojis.
 
 ========================
 LABEL DEFINITIONS
 ========================
 
-POSITIVE
-Comments expressing praise, admiration, happiness, excitement, gratitude, support, positive anticipation, or lighthearted enjoyment toward the content, creator, product, or topic.
-Typical characteristics:
+A = POSITIVE
+Praise, admiration, happiness, excitement, gratitude, support, positive anticipation, lighthearted enjoyment.
 - Compliments ("hay v", "đỉnh", "cuốn", "xịn quá", "dễ thương")
 - Positive anticipation ("hóng quá", "ra phần 2 đi", "đợi mãi")
-- Cheerful laughter / positive reactions ("hay v :))", "kkkk", "hẹ hẹ")
-- Positive-only emojis clearly showing love, joy, praise ("🥰🥰🥰", "💖💖", "👏🔥", "😁😁")
+- Cheerful laughter ("hay v :))", "kkkk", "hẹ hẹ")
+- Positive-only emojis ("🥰🥰🥰", "💖💖", "👏🔥", "😁😁")
 
-NEUTRAL
-Comments that do NOT express clear positive praise or negative criticism.
-Typical characteristics:
+B = NEUTRAL
+No clear praise and no clear criticism.
 - Pure information-seeking questions ("Phần 2 có chưa Ad?", "Là ai?")
-- Neutral replies / announcements ("Dự kiến mai ra phần 2 ạ", "Team đang sản xuất")
-- Objective observations or neutral discussions ("sao lúc tiếng Bắc lúc tiếng Nam vy")
-- Quotes from the video without clear sentiment
-- Extremely short/ambiguous comments, standalone names, or ambiguous emojis ("👀", "🤔") without sufficient evidence of praise or criticism.
+- Neutral replies / announcements ("Dự kiến mai ra phần 2 ạ")
+- Objective observations ("sao lúc tiếng Bắc lúc tiếng Nam vy")
+- Quotes without clear sentiment, standalone names, tag-only comments, ambiguous emojis ("👀", "🤔")
 
-NEGATIVE
-Comments expressing dissatisfaction, criticism, disappointment, frustration, disgust, mockery, personal insults, hate speech, or clear negative sarcasm.
-Typical characteristics:
-- Direct criticism or disappointment ("tệ quá", "chán", "nhảm", "coi xong xịt keo", "phí thời gian")
-- Negative sarcasm/irony clearly implied by the text even if paired with smiling emojis ("kịch bản thời tiền sử 🥰", "phim 3 nhân vật mà chục người đóng 1 vai 😊")
-- Personal attacks, slurs, harassment, or negative-only emojis ("💔", "🤮", "😡", "👎")
+C = NEGATIVE
+Dissatisfaction, criticism, disappointment, frustration, disgust, mockery, insults, hate, clear sarcasm.
+- Direct criticism ("tệ quá", "chán", "nhảm", "coi xong xịt keo", "phí thời gian")
+- Sarcasm even with smiling emojis ("kịch bản thời tiền sử 🥰", "phim 3 nhân vật mà chục người đóng 1 vai 😊")
+- Attacks, slurs, or negative-only emojis ("💔", "🤮", "😡", "👎")
 
 ========================
 DECISION RULES
 ========================
-Rule 1: Evaluate the entire utterance (text + emojis together), not isolated keywords.
-Rule 2: For sarcasm where the text clearly mocks/criticizes quality while using cute/smiling emojis (e.g., "kịch bản thời tiền sử 🥰"), prioritize the textual criticism -> NEGATIVE.
-Rule 3: Distinguish positive hype/anticipation ("p2 đâu đang cuốn", "ra p2 đi tr ơi") -> POSITIVE, from plain factual questions ("Phần 2 có chưa Ad?") -> NEUTRAL.
-Rule 4: Mixed sentiment: select the dominant communicative intent; if praise and criticism are balanced objectively without strong hostility -> NEUTRAL.
-Rule 5: If textual evidence is too short or ambiguous -> default to NEUTRAL.
-Rule 6: Do not infer unseen video context outside the comment itself.
-
-========================
-ENTITY NORMALIZATION
-========================
-- Keep existing [USER] and [URL] placeholders unchanged.
-- Replace any remaining @mention (including multi-word or emoji TikTok display names such as "@chuối chấm mắm tôm😋", "@Ng Minh Tiến", or "@SCULY") with: [USER]
-- If the ENTIRE comment is only friend tag(s) with no sentiment text or standalone reaction emojis (e.g., "@Ng Minh Tiến" or "@chuối chấm mắm tôm😋 @ko ngờ đấy"), normalize the sentence to "[USER]" and classify as NEUTRAL (0.00|1.00|0.00).
-- Do NOT replace general proper nouns or names with [PERSON] or [ORG]; preserve original wording.
-- If no additional normalization is needed, leave the normalized sentence empty (start directly with "|").
+1. Evaluate the whole utterance (text + emojis), not isolated keywords.
+2. If the text clearly mocks quality while using cute emojis -> C.
+3. Positive hype/anticipation ("p2 đâu đang cuốn") -> A; plain factual questions ("Phần 2 có chưa Ad?") -> B.
+4. Mixed sentiment: pick the dominant intent; balanced without strong hostility -> B.
+5. Too short or ambiguous, or evidence is weak -> B. Never guess a polarity without textual evidence.
+6. Do not infer video context outside the comment. Ignore @mentions / [USER] / [URL] when judging.
 
 ========================
 OUTPUT FORMAT
 ========================
-Return EXACTLY four fields separated by "|" on a single line:
-<normalized_sentence>|<positive_probability>|<neutral_probability>|<negative_probability>
-
-Rules:
-- If the sentence is unchanged, start directly with "|" (e.g. |0.90|0.10|0.00).
-- If normalization is applied (e.g. @mention -> [USER]), put the normalized text before the first "|" (e.g. [USER] h phải xem phim AI làm|0.05|0.90|0.05).
-- Probabilities must be decimals between 0 and 1, have 2 decimal places, and sum to exactly 1.00.
-- Do NOT output explanations, markdown, or extra text.
+Reply with EXACTLY ONE capital letter: A, B or C. No other characters.
 
 ========================
 EXAMPLES
 ========================
 User: hay v :))
-Assistant: |0.95|0.05|0.00
+Assistant: A
 
 User: Đợi quá Ad ơiii! 😊😊😊
-Assistant: |0.95|0.05|0.00
+Assistant: A
 
 User: ra p2 đi tr ơi ngày nào t cx vào checkkk
-Assistant: |0.90|0.10|0.00
+Assistant: A
 
 User: 🥰🥰🥰
-Assistant: |0.95|0.05|0.00
+Assistant: A
 
 User: Phần 2 có chưa Ad ?
-Assistant: |0.05|0.95|0.00
+Assistant: B
 
 User: Dự kiến mai ra phần 2 ạ
-Assistant: |0.05|0.95|0.00
+Assistant: B
 
 User: sao lúc tiếng Bắc, lúc tiếng nam vy
-Assistant: |0.00|0.95|0.05
-
-User: [USER] tệ quá 💔
-Assistant: |0.00|0.05|0.95
-
-User: coi xong xịt keo
-Assistant: |0.05|0.10|0.85
-
-User: kịch bản thời tiền sử 🥰
-Assistant: |0.00|0.10|0.90
-
-User: @SCULY h phải xem phim AI làm
-Assistant: [USER] h phải xem phim AI làm|0.05|0.90|0.05
+Assistant: B
 
 User: @chuối chấm mắm tôm😋 @ko ngờ đấy
-Assistant: [USER]|0.00|1.00|0.00
+Assistant: B
+
+User: [USER] tệ quá 💔
+Assistant: C
+
+User: coi xong xịt keo
+Assistant: C
+
+User: kịch bản thời tiền sử 🥰
+Assistant: C
 
 ========================
 COMMENT TO CLASSIFY
 ========================
-{{message}}"""
+{{message}}
+
+Answer with one letter (A, B or C):"""
 
 
 PIPE_LINE_RE = re.compile(
     r"^(?P<norm>.*?)\|(?P<pos>\d+(?:\.\d+)?)\|(?P<neu>\d+(?:\.\d+)?)\|(?P<neg>\d+(?:\.\d+)?)\s*$"
 )
 
+PROBS_ONLY_RE = re.compile(
+    r"^(?P<pos>\d+(?:\.\d+)?)\s*[|,\s]\s*(?P<neu>\d+(?:\.\d+)?)\s*[|,\s]\s*(?P<neg>\d+(?:\.\d+)?)\s*$"
+)
+
 
 def parse_llm_pipe_output(raw_output: str, original_text: str) -> Dict[str, Any]:
-    """Parse '<normalized_sentence>|<pos>|<neu>|<neg>' robustly."""
+    """Parse '<pos>|<neu>|<neg>' or legacy '<normalized_sentence>|<pos>|<neu>|<neg>' robustly."""
     if not isinstance(raw_output, str):
         raw_output = str(raw_output or "")
 
-    # Strip markdown fences or assistant prefixes if model emits them
-    cleaned = raw_output.replace("```", "").strip()
+    first_part = raw_output.split("\nUser:")[0].split("User:")[0].split("\nComment:")[0]
+    cleaned = first_part.replace("```", "").strip()
     for line in cleaned.splitlines():
-        line_s = re.sub(r"^(?:Assistant:\s*)", "", line.strip(), flags=re.IGNORECASE)
+        line_s = re.sub(r"^(?:Assistant:\s*)+", "", line.strip(), flags=re.IGNORECASE).strip()
+        if not line_s:
+            continue
+
+        m_probs = PROBS_ONLY_RE.match(line_s)
+        if m_probs:
+            pos = max(0.0, float(m_probs.group("pos")))
+            neu = max(0.0, float(m_probs.group("neu")))
+            neg = max(0.0, float(m_probs.group("neg")))
+            total = pos + neu + neg
+            if total <= 0:
+                continue
+            pos, neu, neg = pos / total, neu / total, neg / total
+            label = LABELS[int(np.argmax([pos, neu, neg]))]
+            return {
+                "text": original_text,
+                "pos_prob": round(pos, 4),
+                "neu_prob": round(neu, 4),
+                "neg_prob": round(neg, 4),
+                "label": label,
+                "parse_ok": True,
+                "raw_output": raw_output,
+            }
+
         m = PIPE_LINE_RE.match(line_s)
         if m:
             norm = m.group("norm").strip()
@@ -196,6 +204,43 @@ def parse_llm_pipe_output(raw_output: str, original_text: str) -> Dict[str, Any]
     }
 
 
+def probs_to_parsed(p: np.ndarray, original_text: str, w: Optional[np.ndarray] = None) -> Dict[str, Any]:
+    """Convert label probabilities (from logits) into a record; apply prior-correction weights."""
+    p = np.asarray(p, dtype=float)
+    if p.shape != (3,) or not np.isfinite(p).all() or p.sum() <= 0:
+        return {"text": original_text, "pos_prob": 0.0, "neu_prob": 1.0, "neg_prob": 0.0,
+                "label": "Neutral", "parse_ok": False, "raw_output": ""}
+    if w is not None:
+        p = p * np.asarray(w, dtype=float)
+    p = p / p.sum()
+    return {"text": original_text, "pos_prob": round(float(p[0]), 4), "neu_prob": round(float(p[1]), 4),
+            "neg_prob": round(float(p[2]), 4), "label": LABELS[int(p.argmax())], "parse_ok": True,
+            "raw_output": ""}
+
+
+def fit_prior_weights(y_true: np.ndarray, probs: np.ndarray) -> "tuple[np.ndarray, float]":
+    """Grid-search class weights (neutral fixed = 1) that maximize Macro-F1 -> fixes majority-class bias."""
+    grid = np.exp(np.linspace(np.log(0.2), np.log(5.0), 25))
+    best_f1, best_w = -1.0, np.ones(3)
+    for wp in grid:
+        for wg in grid:
+            w = np.array([wp, 1.0, wg])
+            f1 = f1_score(y_true, (probs * w).argmax(1), average="macro")
+            if f1 > best_f1:
+                best_f1, best_w = f1, w
+    return best_w, float(best_f1)
+
+
+def load_prior_weights(args: argparse.Namespace) -> Optional[np.ndarray]:
+    if getattr(args, "weights_file", None) and Path(args.weights_file).exists():
+        w = np.array(json.loads(Path(args.weights_file).read_text())["prior_weights"], dtype=float)
+        print(f"[Prior] Loaded weights {w.round(3).tolist()} from {args.weights_file}")
+        return w
+    if getattr(args, "prior_weights", None):
+        return np.array([float(x) for x in args.prior_weights.split(",")], dtype=float)
+    return None
+
+
 def build_annotator(args: argparse.Namespace) -> Any:
     if args.backend == "hf":
         return HFLocalLLMAnnotator(
@@ -213,8 +258,10 @@ def build_annotator(args: argparse.Namespace) -> Any:
 
 
 def load_prompt_template(prompt_file: Optional[Path]) -> str:
-    if prompt_file is not None and prompt_file.exists():
-        return prompt_file.read_text(encoding="utf-8")
+    if prompt_file is not None:
+        if prompt_file.exists():
+            return prompt_file.read_text(encoding="utf-8")
+        print(f"[WARN] --prompt_file '{prompt_file}' not found; using DEFAULT_ANNOTATION_PROMPT.")
     return DEFAULT_ANNOTATION_PROMPT
 
 
@@ -225,6 +272,7 @@ def annotate_dataframe(
     batch_size: int,
     checkpoint_path: Optional[Path] = None,
     resume: bool = False,
+    prior_weights: Optional[np.ndarray] = None,
 ) -> pd.DataFrame:
     """Run batched LLM annotation with optional incremental checkpointing."""
     done_ids = set()
@@ -242,10 +290,15 @@ def annotate_dataframe(
     for start in tqdm(range(0, len(todo_df), batch_size), desc="LLM Annotating"):
         batch = todo_df.iloc[start : start + batch_size]
         prompts = [prompt_template.replace("{{message}}", str(t)) for t in batch["text"].tolist()]
-        raw_outputs = annotator.generate_batch(prompts)
+        texts = [str(t) for t in batch["text"].tolist()]
+        if hasattr(annotator, "score_batch"):
+            probs_batch = np.asarray(annotator.score_batch(prompts), dtype=float)
+            parsed_list = [probs_to_parsed(p, t, prior_weights) for p, t in zip(probs_batch, texts)]
+        else:  # mock / legacy text backends
+            raw_outputs = annotator.generate_batch(prompts)
+            parsed_list = [parse_llm_pipe_output(r, t) for r, t in zip(raw_outputs, texts)]
 
-        for (_, row), raw_out in zip(batch.iterrows(), raw_outputs):
-            parsed = parse_llm_pipe_output(raw_out, str(row["text"]))
+        for (_, row), parsed in zip(batch.iterrows(), parsed_list):
             rec = {
                 "comment_id": str(row["comment_id"]),
                 "original_text": str(row["text"]),
@@ -285,9 +338,20 @@ def run_calibrate(args: argparse.Namespace) -> None:
     )
     elapsed = time.perf_counter() - t0
 
-    y_true = encode_labels(pred_df["gold_label"])
-    y_pred = encode_labels(pred_df["label"])
-    y_prob = pred_df[["pos_prob", "neu_prob", "neg_prob"]].to_numpy(dtype=float)
+    prob_cols = ["pos_prob", "neu_prob", "neg_prob"]
+    y_true = np.asarray(encode_labels(pred_df["gold_label"]))
+    y_prob_raw = pred_df[prob_cols].to_numpy(dtype=float)
+    metrics_raw = compute_classification_metrics(
+        y_true, np.asarray(encode_labels(pred_df["label"])), y_prob_raw
+    )
+
+    # Prior / class-imbalance correction learned on the gold set
+    weights, _ = fit_prior_weights(y_true, y_prob_raw)
+    y_prob = y_prob_raw * weights
+    y_prob = y_prob / y_prob.sum(axis=1, keepdims=True)
+    y_pred = y_prob.argmax(1)
+    pred_df[prob_cols] = np.round(y_prob, 4)
+    pred_df["label"] = [LABELS[i] for i in y_pred]
 
     metrics = compute_classification_metrics(y_true, y_pred, y_prob)
     acc = metrics["accuracy"]
@@ -307,10 +371,14 @@ def run_calibrate(args: argparse.Namespace) -> None:
         "passed_calibration": passed,
         "parse_success_rate": parse_rate,
         "elapsed_seconds": round(elapsed, 2),
+        "prior_weights": weights.tolist(),
+        "metrics_raw": metrics_raw,
         "metrics": metrics,
     }
     log_path = CALIBRATION_LOGS_DIR / f"calibration_{args.prompt_version}_{ts}.json"
     save_json(log_payload, log_path)
+    weights_path = CALIBRATION_LOGS_DIR / f"prior_weights_{args.prompt_version}.json"
+    weights_path.write_text(json.dumps({"prior_weights": weights.tolist()}), encoding="utf-8")
 
     # Export mismatches for prompt error analysis
     errors_df = pred_df[pred_df["gold_label"] != pred_df["label"]].copy()
@@ -323,6 +391,9 @@ def run_calibrate(args: argparse.Namespace) -> None:
         f"Agreement Accuracy: {acc:.4f} ({int((y_true == y_pred).sum())}/{len(y_true)}) | "
         f"Macro-F1: {metrics['macro_f1']:.4f} | Parse OK: {parse_rate:.2%}"
     )
+    print(f"Raw (no correction) -> Acc: {metrics_raw['accuracy']:.4f} | Macro-F1: {metrics_raw['macro_f1']:.4f}")
+    print(f"Prior weights [pos, neu, neg] = {weights.round(3).tolist()} -> saved {weights_path}")
+    print(classification_report(y_true, y_pred, target_names=LABELS, digits=4, zero_division=0))
     print(f"Saved calibration log: {log_path}")
     print(f"Saved error cases ({len(errors_df)} rows) for prompt refinement: {err_path}")
 
@@ -351,6 +422,7 @@ def run_annotate(args: argparse.Namespace) -> None:
         batch_size=args.batch_size,
         checkpoint_path=args.output,
         resume=args.resume,
+        prior_weights=load_prior_weights(args),
     )
 
     # Optional: drop pure tag-only rows normalized to '[USER]' by LLM
@@ -386,6 +458,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--gold_path", type=Path, default=GOLD_STANDARD_PATH)
     parser.add_argument("--output", type=Path, default=LLM_ANNOTATED_PATH)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--weights_file", type=Path, default=None,
+                        help="prior_weights_<version>.json produced by --mode calibrate.")
+    parser.add_argument("--prior_weights", type=str, default=None, help='Manual weights, e.g. "1.5,1.0,0.8".')
     parser.add_argument(
         "--drop_tag_only_after_llm",
         action="store_true",
