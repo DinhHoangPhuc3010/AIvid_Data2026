@@ -1,0 +1,233 @@
+{
+  "raw_files": [
+    {
+      "file": "anh tơ mê bóng.csv",
+      "raw_rows": 822
+    },
+    {
+      "file": "aurapt2.csv",
+      "raw_rows": 192
+    },
+    {
+      "file": "boychina.csv",
+      "raw_rows": 173
+    },
+    {
+      "file": "bà già .csv",
+      "raw_rows": 696
+    },
+    {
+      "file": "catdance.csv",
+      "raw_rows": 467
+    },
+    {
+      "file": "catmoto.csv",
+      "raw_rows": 502
+    },
+    {
+      "file": "chonhay.csv",
+      "raw_rows": 453
+    },
+    {
+      "file": "chu chuot toi nghiep.csv",
+      "raw_rows": 606
+    },
+    {
+      "file": "chú sơn xàm.csv",
+      "raw_rows": 348
+    },
+    {
+      "file": "cotrang.csv",
+      "raw_rows": 936
+    },
+    {
+      "file": "cringe.csv",
+      "raw_rows": 142
+    },
+    {
+      "file": "em bé nói nho.csv",
+      "raw_rows": 322
+    },
+    {
+      "file": "em bé.csv",
+      "raw_rows": 39
+    },
+    {
+      "file": "embe.csv",
+      "raw_rows": 312
+    },
+    {
+      "file": "embeancay.csv",
+      "raw_rows": 2034
+    },
+    {
+      "file": "gia sư rô.csv",
+      "raw_rows": 213
+    },
+    {
+      "file": "gia toc o to.csv",
+      "raw_rows": 518
+    },
+    {
+      "file": "giọt nước.csv",
+      "raw_rows": 81
+    },
+    {
+      "file": "hamsterdance.csv",
+      "raw_rows": 72
+    },
+    {
+      "file": "HTH.csv",
+      "raw_rows": 407
+    },
+    {
+      "file": "khidaurang.csv",
+      "raw_rows": 408
+    },
+    {
+      "file": "meoboxing.csv",
+      "raw_rows": 300
+    },
+    {
+      "file": "meokhoc.csv",
+      "raw_rows": 172
+    },
+    {
+      "file": "Messi.csv",
+      "raw_rows": 71
+    },
+    {
+      "file": "nguoitraicay (1).csv",
+      "raw_rows": 483
+    },
+    {
+      "file": "nguoitraicay.csv",
+      "raw_rows": 483
+    },
+    {
+      "file": "phim moi.csv",
+      "raw_rows": 1115
+    },
+    {
+      "file": "phimai.csv",
+      "raw_rows": 277
+    },
+    {
+      "file": "tiktok_comments.csv",
+      "raw_rows": 448
+    },
+    {
+      "file": "tiktok_comments1.csv",
+      "raw_rows": 133
+    },
+    {
+      "file": "tiktok_comments10.csv",
+      "raw_rows": 184
+    },
+    {
+      "file": "tiktok_comments11.csv",
+      "raw_rows": 237
+    },
+    {
+      "file": "tiktok_comments12.csv",
+      "raw_rows": 285
+    },
+    {
+      "file": "tiktok_comments2.csv",
+      "raw_rows": 36
+    },
+    {
+      "file": "tiktok_comments3.csv",
+      "raw_rows": 66
+    },
+    {
+      "file": "tiktok_comments4.csv",
+      "raw_rows": 62
+    },
+    {
+      "file": "tiktok_comments5.csv",
+      "raw_rows": 465
+    },
+    {
+      "file": "tiktok_comments6.csv",
+      "raw_rows": 94
+    },
+    {
+      "file": "tiktok_comments7.csv",
+      "raw_rows": 83
+    },
+    {
+      "file": "tiktok_comments8.csv",
+      "raw_rows": 80
+    },
+    {
+      "file": "tiktok_comments9.csv",
+      "raw_rows": 140
+    },
+    {
+      "file": "tiktok_comments_test.csv",
+      "raw_rows": 93
+    },
+    {
+      "file": "tiktok_comments_test_1.csv",
+      "raw_rows": 111
+    },
+    {
+      "file": "tiktok_comments_test_10.csv",
+      "raw_rows": 446
+    },
+    {
+      "file": "tiktok_comments_test_11.csv",
+      "raw_rows": 40
+    },
+    {
+      "file": "tiktok_comments_test_12.csv",
+      "raw_rows": 1
+    },
+    {
+      "file": "tiktok_comments_test_2.csv",
+      "raw_rows": 315
+    },
+    {
+      "file": "tiktok_comments_test_4.csv",
+      "raw_rows": 182
+    },
+    {
+      "file": "tiktok_comments_test_5.csv",
+      "raw_rows": 567
+    },
+    {
+      "file": "tiktok_comments_test_6.csv",
+      "raw_rows": 201
+    },
+    {
+      "file": "tiktok_comments_test_7.csv",
+      "raw_rows": 140
+    },
+    {
+      "file": "tiktok_comments_test_8.csv",
+      "raw_rows": 391
+    },
+    {
+      "file": "tiktok_comments_test_9.csv",
+      "raw_rows": 233
+    },
+    {
+      "file": "uống sữa.csv",
+      "raw_rows": 530
+    },
+    {
+      "file": "ông già.csv",
+      "raw_rows": 280
+    }
+  ],
+  "total_raw_rows": 18487,
+  "after_cid_dedup": 17325,
+  "dropped_empty_after_prefix": 387,
+  "dropped_mention_only": 0,
+  "before_text_dedup": 16938,
+  "final_clean_rows": 13377,
+  "emoji_only_rows": 404,
+  "tag_policy": "keep_all",
+  "pii_columns_removed": true
+}
